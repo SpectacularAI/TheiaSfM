@@ -36,6 +36,7 @@
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
+#include <algorithm>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -54,7 +55,29 @@ namespace theia {
 namespace {
 
 using Eigen::Matrix3d;
+using Eigen::Vector2d;
 using Eigen::Vector3d;
+
+// Symmetric two-view squared reprojection error for a point at infinity (zero
+// parallax) under `rotation`, scaled by 0.5 per view to match
+// SquaredSampsonDistance at the zero-parallax boundary.
+double SquaredInfinityReprojectionError(
+    const FeatureCorrespondence& correspondence,
+    const Matrix3d& rotation) {
+  const Vector3d feature1_in_2 =
+      rotation * correspondence.feature1.homogeneous();
+  if (feature1_in_2.z() <= 0.0) {
+    return std::numeric_limits<double>::max();
+  }
+  const Vector3d feature2_in_1 =
+      rotation.transpose() * correspondence.feature2.homogeneous();
+  if (feature2_in_1.z() <= 0.0) {
+    return std::numeric_limits<double>::max();
+  }
+  const Vector2d error2 = correspondence.feature2 - feature1_in_2.hnormalized();
+  const Vector2d error1 = correspondence.feature1 - feature2_in_1.hnormalized();
+  return 0.25 * (error1.squaredNorm() + error2.squaredNorm());
+}
 
 // An estimator for computing the relative pose from 5 feature
 // correspondences. The feature correspondences should be normalized
@@ -62,7 +85,8 @@ using Eigen::Vector3d;
 class RelativePoseEstimator
     : public Estimator<FeatureCorrespondence, RelativePose> {
  public:
-  RelativePoseEstimator() {}
+  explicit RelativePoseEstimator(const double error_thresh)
+      : error_thresh_(error_thresh) {}
 
   // 5 correspondences are needed to determine an essential matrix and thus a
   // relative pose..
@@ -74,7 +98,7 @@ class RelativePoseEstimator
     std::vector<Eigen::Vector2d> image1_points, image2_points;
     image1_points.reserve(correspondences.size());
     image2_points.reserve(correspondences.size());
-    for (int i = 0; i < correspondences.size(); i++) {
+    for (size_t i = 0; i < correspondences.size(); i++) {
       image1_points.emplace_back(correspondences[i].feature1);
       image2_points.emplace_back(correspondences[i].feature2);
     }
@@ -88,26 +112,72 @@ class RelativePoseEstimator
 
     relative_poses->reserve(essential_matrices.size() * 4);
     for (const Eigen::Matrix3d& essential_matrix : essential_matrices) {
-      RelativePose relative_pose;
-      relative_pose.essential_matrix = essential_matrix;
+      Matrix3d rotation1, rotation2;
+      Vector3d translation;
+      DecomposeEssentialMatrix(
+          essential_matrix, &rotation1, &rotation2, &translation);
+      const Matrix3d rotations[4] = {
+          rotation1, rotation1, rotation2, rotation2};
+      const Vector3d positions[4] = {
+          -rotation1.transpose() * translation,
+          rotation1.transpose() * translation,
+          -rotation2.transpose() * translation,
+          rotation2.transpose() * translation};
 
-      // The best relative pose decomposition should have at least 4
-      // triangulated points in front of the camera. This is because one point
-      // may be at infinity.
-      const int num_points_in_front_of_cameras = GetBestPoseFromEssentialMatrix(
-          essential_matrix,
-          correspondences,
-          &relative_pose.rotation,
-          &relative_pose.position);
-      if (num_points_in_front_of_cameras >= 4) {
-        relative_poses->push_back(relative_pose);
+      // Count points either strictly in front of both cameras or consistent
+      // with infinity so sub-pixel noise on distant points neither rejects the
+      // sample nor flips the translation sign vote.
+      int valid_counts[4] = {0, 0, 0, 0};
+      int strict_front_counts[4] = {0, 0, 0, 0};
+      for (const FeatureCorrespondence& correspondence : correspondences) {
+        const bool at_infinity_for_rotation[2] = {
+            SquaredInfinityReprojectionError(correspondence, rotation1) <
+                error_thresh_,
+            SquaredInfinityReprojectionError(correspondence, rotation2) <
+                error_thresh_};
+        for (int i = 0; i < 4; i++) {
+          const bool in_front = IsTriangulatedPointInFrontOfCameras(
+              correspondence, rotations[i], positions[i]);
+          const bool at_infinity = at_infinity_for_rotation[i / 2];
+          if (in_front || at_infinity) {
+            ++valid_counts[i];
+          }
+          if (in_front && !at_infinity) {
+            ++strict_front_counts[i];
+          }
+        }
+      }
+
+      int best_valid_count = 0;
+      int best_strict_front_count = 0;
+      for (int i = 0; i < 4; i++) {
+        if (valid_counts[i] > best_valid_count ||
+            (valid_counts[i] == best_valid_count &&
+             strict_front_counts[i] > best_strict_front_count)) {
+          best_valid_count = valid_counts[i];
+          best_strict_front_count = strict_front_counts[i];
+        }
+      }
+
+      if (best_valid_count >= 4) {
+        for (int i = 0; i < 4; i++) {
+          if (valid_counts[i] == best_valid_count &&
+              strict_front_counts[i] == best_strict_front_count) {
+            RelativePose relative_pose;
+            relative_pose.essential_matrix = essential_matrix;
+            relative_pose.rotation = rotations[i];
+            relative_pose.position = positions[i];
+            relative_poses->push_back(relative_pose);
+          }
+        }
       }
     }
     return relative_poses->size() > 0;
   }
 
-  // The error for a correspondences given a model. This is the squared sampson
-  // error.
+  // The error for a correspondence given a model. Uses squared Sampson error
+  // for points in front of both cameras, and point-at-infinity squared
+  // reprojection error when noisy parallax is zero or negative.
   double Error(const FeatureCorrespondence& correspondence,
                const RelativePose& relative_pose) const {
     if (IsTriangulatedPointInFrontOfCameras(correspondence,
@@ -117,10 +187,20 @@ class RelativePoseEstimator
                                     correspondence.feature1,
                                     correspondence.feature2);
     }
-    return std::numeric_limits<double>::max();
+    const double infinity_error = SquaredInfinityReprojectionError(
+        correspondence, relative_pose.rotation);
+    if (infinity_error >= error_thresh_) {
+      return infinity_error;
+    }
+    return std::max(
+        infinity_error,
+        SquaredSampsonDistance(relative_pose.essential_matrix,
+                               correspondence.feature1,
+                               correspondence.feature2));
   }
 
  private:
+  const double error_thresh_;
   DISALLOW_COPY_AND_ASSIGN(RelativePoseEstimator);
 };
 
@@ -132,7 +212,7 @@ bool EstimateRelativePose(
     const std::vector<FeatureCorrespondence>& normalized_correspondences,
     RelativePose* relative_pose,
     RansacSummary* ransac_summary) {
-  RelativePoseEstimator relative_pose_estimator;
+  RelativePoseEstimator relative_pose_estimator(ransac_params.error_thresh);
   std::unique_ptr<SampleConsensusEstimator<RelativePoseEstimator> > ransac =
       CreateAndInitializeRansacVariant(ransac_type,
                                        ransac_params,

@@ -262,9 +262,15 @@ bool FivePointRelativePose(const std::vector<Vector2d>& image1_points,
       BuildConstraintMatrix(null_space_matrix);
 
   // Step 3. Eliminate part of the matrix to isolate polynomials in z.
-  Eigen::FullPivLU<Matrix10d> c_lu(constraint_matrix.block<10, 10>(0, 0));
-  Matrix10d eliminated_matrix =
+  const Eigen::FullPivLU<Matrix10d> c_lu(constraint_matrix.block<10, 10>(0, 0));
+  if (!c_lu.isInvertible()) {
+    return false;
+  }
+  const Matrix10d eliminated_matrix =
       c_lu.solve(constraint_matrix.block<10, 10>(0, 10));
+  if (!eliminated_matrix.allFinite()) {
+    return false;
+  }
 
   Matrix10d action_matrix = Matrix10d::Zero();
   action_matrix.block<3, 10>(0, 0) = eliminated_matrix.block<3, 10>(0, 0);
@@ -276,7 +282,10 @@ bool FivePointRelativePose(const std::vector<Vector2d>& image1_points,
   action_matrix(8, 3) = -1.0;
   action_matrix(9, 6) = -1.0;
 
-  Eigen::EigenSolver<Matrix10d> eigensolver(action_matrix);
+  const Eigen::EigenSolver<Matrix10d> eigensolver(action_matrix);
+  if (eigensolver.info() != Eigen::Success) {
+    return false;
+  }
   const auto& eigenvectors = eigensolver.eigenvectors();
   const auto& eigenvalues = eigensolver.eigenvalues();
 
@@ -290,6 +299,9 @@ bool FivePointRelativePose(const std::vector<Vector2d>& image1_points,
     Matrix3d ematrix;
     Map<Matrix<double, 9, 1> >(ematrix.data()) =
         null_space * eigenvectors.col(i).tail<4>().real();
+    if (!ematrix.allFinite() || ematrix.isZero()) {
+      continue;
+    }
     essential_matrices->emplace_back(ematrix);
   }
 

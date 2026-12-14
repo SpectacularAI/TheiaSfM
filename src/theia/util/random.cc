@@ -41,54 +41,47 @@
 #include "theia/util/util.h"
 
 namespace theia {
-namespace {
-
-#ifdef THEIA_HAS_THREAD_LOCAL_KEYWORD
-thread_local std::mt19937 util_generator;
-#else
-static std::mt19937 util_generator;
-#endif  // THEIA_HAS_THREAD_LOCAL_KEYWORD
-
-}  // namespace
 
 RandomNumberGenerator::RandomNumberGenerator() {
   const unsigned seed =
       std::chrono::system_clock::now().time_since_epoch().count();
-  util_generator.seed(seed);
+  generator_.seed(seed);
 }
 
-RandomNumberGenerator::RandomNumberGenerator(const unsigned seed) {
-  util_generator.seed(seed);
-}
+RandomNumberGenerator::RandomNumberGenerator(const unsigned seed)
+    : generator_(seed) {}
+
+RandomNumberGenerator::RandomNumberGenerator(std::mt19937& generator)
+    : external_generator_(&generator) {}
 
 void RandomNumberGenerator::Seed(const unsigned seed) {
-  util_generator.seed(seed);
+  Generator().seed(seed);
 }
 
 // Get a random double between lower and upper (inclusive).
 double RandomNumberGenerator::RandDouble(const double lower,
                                          const double upper) {
   std::uniform_real_distribution<double> distribution(lower, upper);
-  return distribution(util_generator);
+  return distribution(Generator());
 }
 
 float RandomNumberGenerator::RandFloat(const float lower, const float upper) {
   std::uniform_real_distribution<float> distribution(lower, upper);
-  return distribution(util_generator);
+  return distribution(Generator());
 }
 
 // Get a random int between lower and upper (inclusive).
 int RandomNumberGenerator::RandInt(const int lower, const int upper) {
   // Not using `std::uniform_int_distribution` because it's not guaranteed to
   // be deterministic across machines.
-  return lower + (util_generator() % (upper - lower + 1));
+  return lower + (Generator()() % (upper - lower + 1));
 }
 
 // Gaussian Distribution with the corresponding mean and std dev.
 double RandomNumberGenerator::RandGaussian(const double mean,
                                            const double std_dev) {
   std::normal_distribution<double> distribution(mean, std_dev);
-  return distribution(util_generator);
+  return distribution(Generator());
 }
 
 Eigen::Vector2d RandomNumberGenerator::RandVector2d(const double min,

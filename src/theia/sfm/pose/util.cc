@@ -38,6 +38,7 @@
 #include <Eigen/Dense>
 // #include <glog/logging.h>
 
+#include <limits>
 #include <vector>
 
 #include "theia/util/random.h"
@@ -64,7 +65,13 @@ double SquaredSampsonDistance(const Matrix3d& F,
                              epiline_x[1]);
 
   // Finally, return the complete Sampson distance.
-  return numerator_sqrt * numerator_sqrt / denominator.squaredNorm();
+  const double denominator_squared_norm = denominator.squaredNorm();
+  if (denominator_squared_norm == 0.0) {
+    return (numerator_sqrt == 0.0 && !F.isZero())
+        ? 0.0
+        : std::numeric_limits<double>::max();
+  }
+  return numerator_sqrt * numerator_sqrt / denominator_squared_norm;
 }
 
 Eigen::Matrix3d CrossProductMatrix(const Vector3d& cross_vec) {

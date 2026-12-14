@@ -40,9 +40,8 @@
 
 namespace theia {
 
-// A wrapper around the c++11 random generator utilities. This allows for a
-// thread-safe random number generator that may be easily instantiated and
-// passed around as an object.
+// A wrapper around the c++11 random generator utilities with per-instance
+// generator state (or an optional externally owned std::mt19937).
 class RandomNumberGenerator {
  public:
   // Creates the random number generator using the current time as the seed.
@@ -50,6 +49,9 @@ class RandomNumberGenerator {
 
   // Creates the random number generator using the given seed.
   explicit RandomNumberGenerator(const unsigned seed);
+
+  // Creates a wrapper around an externally owned std::mt19937 instance.
+  explicit RandomNumberGenerator(std::mt19937& generator);
 
   // Seeds the random number generator with the given value.
   void Seed(const unsigned seed);
@@ -95,6 +97,13 @@ class RandomNumberGenerator {
     }
   }
 
+ private:
+  std::mt19937& Generator() {
+    return external_generator_ != nullptr ? *external_generator_ : generator_;
+  }
+
+  std::mt19937 generator_;
+  std::mt19937* external_generator_ = nullptr;
 };
 
 }  // namespace theia
