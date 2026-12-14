@@ -35,7 +35,6 @@
 #include "theia/util/random.h"
 
 // #include <glog/logging.h>
-#include <cassert>
 #include <chrono>  // NOLINT
 #include <random>
 
@@ -52,10 +51,8 @@ RandomNumberGenerator::RandomNumberGenerator() {
 RandomNumberGenerator::RandomNumberGenerator(const unsigned seed)
     : generator_(seed) {}
 
-RandomNumberGenerator::RandomNumberGenerator(std::mt19937* generator)
-    : external_generator_(generator) {
-  assert(generator != nullptr);
-}
+RandomNumberGenerator::RandomNumberGenerator(std::mt19937& generator)
+    : external_generator_(&generator) {}
 
 void RandomNumberGenerator::Seed(const unsigned seed) {
   Generator().seed(seed);

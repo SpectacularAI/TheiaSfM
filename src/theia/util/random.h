@@ -51,7 +51,7 @@ class RandomNumberGenerator {
   explicit RandomNumberGenerator(const unsigned seed);
 
   // Creates a wrapper around an externally owned std::mt19937 instance.
-  explicit RandomNumberGenerator(std::mt19937* generator);
+  explicit RandomNumberGenerator(std::mt19937& generator);
 
   // Seeds the random number generator with the given value.
   void Seed(const unsigned seed);
