@@ -74,6 +74,22 @@ double SquaredSampsonDistance(const Matrix3d& F,
   return numerator_sqrt * numerator_sqrt / denominator_squared_norm;
 }
 
+double SquaredSphericalSampsonDistance(const Matrix3d& E,
+                                       const Vector3d& x,
+                                       const Vector3d& y) {
+  const Vector3d epiline_x = E * x;
+  const Vector3d epiline_y = E.transpose() * y;
+  const double numerator_sqrt = y.dot(epiline_x);
+  const double denominator_squared_norm =
+      x.cross(epiline_y).squaredNorm() + y.cross(epiline_x).squaredNorm();
+  if (!(denominator_squared_norm > 0.0)) {
+    return (numerator_sqrt == 0.0 && !E.isZero() && !x.isZero() && !y.isZero())
+        ? 0.0
+        : std::numeric_limits<double>::max();
+  }
+  return numerator_sqrt * numerator_sqrt / denominator_squared_norm;
+}
+
 Eigen::Matrix3d CrossProductMatrix(const Vector3d& cross_vec) {
   Matrix3d cross;
   cross << 0.0, -cross_vec.z(), cross_vec.y(),

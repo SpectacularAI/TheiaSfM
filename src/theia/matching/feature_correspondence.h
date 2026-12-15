@@ -73,6 +73,22 @@ struct FeatureCorrespondence {
   */
 };
 
+// Unit bearing vectors (3D rays on S^2) for two corresponding observations.
+struct BearingCorrespondence {
+ public:
+  Eigen::Vector3d bearing1;
+  Eigen::Vector3d bearing2;
+
+  BearingCorrespondence() {}
+  BearingCorrespondence(const Eigen::Vector3d& bearing1,
+                        const Eigen::Vector3d& bearing2)
+      : bearing1(bearing1), bearing2(bearing2) {}
+
+  bool operator==(const BearingCorrespondence& other) const {
+    return (bearing1 == other.bearing1 && bearing2 == other.bearing2);
+  }
+};
+
 }  // namespace theia
 
 // CEREAL_CLASS_VERSION(theia::FeatureCorrespondence, 0);

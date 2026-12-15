@@ -60,6 +60,11 @@ namespace theia {
 bool FivePointRelativePose(const std::vector<Eigen::Vector2d>& image1_points,
                            const std::vector<Eigen::Vector2d>& image2_points,
                            std::vector<Eigen::Matrix3d>* essential_matrices);
+
+// Overload accepting 3D bearing rays (normalized internally to unit vectors).
+bool FivePointRelativePose(const std::vector<Eigen::Vector3d>& image1_bearings,
+                           const std::vector<Eigen::Vector3d>& image2_bearings,
+                           std::vector<Eigen::Matrix3d>* essential_matrices);
 }  // namespace theia
 
 #endif  // THEIA_SFM_POSE_FIVE_POINT_RELATIVE_POSE_H_

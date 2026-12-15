@@ -42,6 +42,7 @@
 
 namespace theia {
 
+struct BearingCorrespondence;
 struct FeatureCorrespondence;
 struct RansacParameters;
 struct RansacSummary;
@@ -61,6 +62,14 @@ bool EstimateRelativePose(
     const RansacParameters& ransac_params,
     const RansacType& ransac_type,
     const std::vector<FeatureCorrespondence>& normalized_correspondences,
+    RelativePose* relative_pose,
+    RansacSummary* ransac_summary);
+
+// Estimates the relative pose from unit bearing-vector correspondences on S^2.
+bool EstimateRelativePose(
+    const RansacParameters& ransac_params,
+    const RansacType& ransac_type,
+    const std::vector<BearingCorrespondence>& bearing_correspondences,
     RelativePose* relative_pose,
     RansacSummary* ransac_summary);
 

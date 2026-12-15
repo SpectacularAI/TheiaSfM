@@ -47,6 +47,14 @@ double SquaredSampsonDistance(const Eigen::Matrix3d& F,
                               const Eigen::Vector2d& x,
                               const Eigen::Vector2d& y);
 
+// Calculates spherical squared Sampson distance for two corresponding 3D rays
+// and an essential matrix E such that y^t * E * x = 0. Scale-invariant in x, y,
+// and E, SO(3)-invariant across the full sphere S^2, and agrees with planar
+// SquaredSampsonDistance at the optical axis (0, 0, 1).
+double SquaredSphericalSampsonDistance(const Eigen::Matrix3d& E,
+                                       const Eigen::Vector3d& x,
+                                       const Eigen::Vector3d& y);
+
 // Returns the cross product matrix of a vector: if cross_vec = [x y z] then
 //                        [ 0  -z   y]
 // cross product matrix = [ z   0  -y]

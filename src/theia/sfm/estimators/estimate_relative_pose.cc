@@ -55,35 +55,24 @@ namespace theia {
 namespace {
 
 using Eigen::Matrix3d;
-using Eigen::Vector2d;
 using Eigen::Vector3d;
 
-// Symmetric two-view squared reprojection error for a point at infinity (zero
-// parallax) under `rotation`, scaled by 0.5 per view to match
-// SquaredSampsonDistance at the zero-parallax boundary.
-double SquaredInfinityReprojectionError(
-    const FeatureCorrespondence& correspondence,
+// Symmetric two-view squared angular error for a point at infinity (zero
+// parallax) under `rotation` on S^2. Equals 2 * sin^2(theta / 2) ~= 0.5 * theta^2
+// for unit bearing vectors, matching spherical SquaredSampsonDistance at the
+// zero-parallax boundary.
+double SquaredInfinityBearingError(
+    const BearingCorrespondence& correspondence,
     const Matrix3d& rotation) {
-  const Vector3d feature1_in_2 =
-      rotation * correspondence.feature1.homogeneous();
-  if (feature1_in_2.z() <= 0.0) {
-    return std::numeric_limits<double>::max();
-  }
-  const Vector3d feature2_in_1 =
-      rotation.transpose() * correspondence.feature2.homogeneous();
-  if (feature2_in_1.z() <= 0.0) {
-    return std::numeric_limits<double>::max();
-  }
-  const Vector2d error2 = correspondence.feature2 - feature1_in_2.hnormalized();
-  const Vector2d error1 = correspondence.feature1 - feature2_in_1.hnormalized();
-  return 0.25 * (error1.squaredNorm() + error2.squaredNorm());
+  return 0.5 *
+      (rotation * correspondence.bearing1 - correspondence.bearing2)
+          .squaredNorm();
 }
 
-// An estimator for computing the relative pose from 5 feature
-// correspondences. The feature correspondences should be normalized
-// by the focal length with the principal point at (0, 0).
+// An estimator for computing the relative pose from 5 unit bearing-vector
+// correspondences on S^2.
 class RelativePoseEstimator
-    : public Estimator<FeatureCorrespondence, RelativePose> {
+    : public Estimator<BearingCorrespondence, RelativePose> {
  public:
   explicit RelativePoseEstimator(const double error_thresh)
       : error_thresh_(error_thresh) {}
@@ -93,19 +82,19 @@ class RelativePoseEstimator
   double SampleSize() const { return 5; }
 
   // Estimates candidate relative poses from correspondences.
-  bool EstimateModel(const std::vector<FeatureCorrespondence>& correspondences,
+  bool EstimateModel(const std::vector<BearingCorrespondence>& correspondences,
                      std::vector<RelativePose>* relative_poses) const {
-    std::vector<Eigen::Vector2d> image1_points, image2_points;
-    image1_points.reserve(correspondences.size());
-    image2_points.reserve(correspondences.size());
+    std::vector<Vector3d> image1_bearings, image2_bearings;
+    image1_bearings.reserve(correspondences.size());
+    image2_bearings.reserve(correspondences.size());
     for (size_t i = 0; i < correspondences.size(); i++) {
-      image1_points.emplace_back(correspondences[i].feature1);
-      image2_points.emplace_back(correspondences[i].feature2);
+      image1_bearings.emplace_back(correspondences[i].bearing1);
+      image2_bearings.emplace_back(correspondences[i].bearing2);
     }
 
     std::vector<Matrix3d> essential_matrices;
-    if (!FivePointRelativePose(image1_points,
-                               image2_points,
+    if (!FivePointRelativePose(image1_bearings,
+                               image2_bearings,
                                &essential_matrices)) {
       return false;
     }
@@ -129,11 +118,11 @@ class RelativePoseEstimator
       // sample nor flips the translation sign vote.
       int valid_counts[4] = {0, 0, 0, 0};
       int strict_front_counts[4] = {0, 0, 0, 0};
-      for (const FeatureCorrespondence& correspondence : correspondences) {
+      for (const BearingCorrespondence& correspondence : correspondences) {
         const bool at_infinity_for_rotation[2] = {
-            SquaredInfinityReprojectionError(correspondence, rotation1) <
+            SquaredInfinityBearingError(correspondence, rotation1) <
                 error_thresh_,
-            SquaredInfinityReprojectionError(correspondence, rotation2) <
+            SquaredInfinityBearingError(correspondence, rotation2) <
                 error_thresh_};
         for (int i = 0; i < 4; i++) {
           const bool in_front = IsTriangulatedPointInFrontOfCameras(
@@ -175,28 +164,28 @@ class RelativePoseEstimator
     return relative_poses->size() > 0;
   }
 
-  // The error for a correspondence given a model. Uses squared Sampson error
-  // for points in front of both cameras, and point-at-infinity squared
-  // reprojection error when noisy parallax is zero or negative.
-  double Error(const FeatureCorrespondence& correspondence,
+  // The error for a correspondence given a model. Uses spherical squared
+  // Sampson error for points in front of both cameras, and spherical
+  // point-at-infinity error when noisy parallax is zero or negative.
+  double Error(const BearingCorrespondence& correspondence,
                const RelativePose& relative_pose) const {
     if (IsTriangulatedPointInFrontOfCameras(correspondence,
                                             relative_pose.rotation,
                                             relative_pose.position)) {
-      return SquaredSampsonDistance(relative_pose.essential_matrix,
-                                    correspondence.feature1,
-                                    correspondence.feature2);
+      return SquaredSphericalSampsonDistance(relative_pose.essential_matrix,
+                                             correspondence.bearing1,
+                                             correspondence.bearing2);
     }
-    const double infinity_error = SquaredInfinityReprojectionError(
+    const double infinity_error = SquaredInfinityBearingError(
         correspondence, relative_pose.rotation);
     if (infinity_error >= error_thresh_) {
       return infinity_error;
     }
     return std::max(
         infinity_error,
-        SquaredSampsonDistance(relative_pose.essential_matrix,
-                               correspondence.feature1,
-                               correspondence.feature2));
+        SquaredSphericalSampsonDistance(relative_pose.essential_matrix,
+                                        correspondence.bearing1,
+                                        correspondence.bearing2));
   }
 
  private:
@@ -209,7 +198,7 @@ class RelativePoseEstimator
 bool EstimateRelativePose(
     const RansacParameters& ransac_params,
     const RansacType& ransac_type,
-    const std::vector<FeatureCorrespondence>& normalized_correspondences,
+    const std::vector<BearingCorrespondence>& bearing_correspondences,
     RelativePose* relative_pose,
     RansacSummary* ransac_summary) {
   RelativePoseEstimator relative_pose_estimator(ransac_params.error_thresh);
@@ -218,9 +207,30 @@ bool EstimateRelativePose(
                                        ransac_params,
                                        relative_pose_estimator);
   // Estimate the relative pose.
-  return ransac->Estimate(normalized_correspondences,
+  return ransac->Estimate(bearing_correspondences,
                           relative_pose,
                           ransac_summary);
+}
+
+bool EstimateRelativePose(
+    const RansacParameters& ransac_params,
+    const RansacType& ransac_type,
+    const std::vector<FeatureCorrespondence>& normalized_correspondences,
+    RelativePose* relative_pose,
+    RansacSummary* ransac_summary) {
+  std::vector<BearingCorrespondence> bearing_correspondences;
+  bearing_correspondences.reserve(normalized_correspondences.size());
+  for (const FeatureCorrespondence& correspondence :
+       normalized_correspondences) {
+    bearing_correspondences.emplace_back(
+        correspondence.feature1.homogeneous().normalized(),
+        correspondence.feature2.homogeneous().normalized());
+  }
+  return EstimateRelativePose(ransac_params,
+                              ransac_type,
+                              bearing_correspondences,
+                              relative_pose,
+                              ransac_summary);
 }
 
 }  // namespace theia

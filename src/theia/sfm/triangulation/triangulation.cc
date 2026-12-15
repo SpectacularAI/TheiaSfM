@@ -214,21 +214,39 @@ bool TriangulateNView(const std::vector<Matrix3x4d>& poses,
 }
 
 bool IsTriangulatedPointInFrontOfCameras(
-    const FeatureCorrespondence& correspondence,
+    const Vector3d& bearing1,
+    const Vector3d& bearing2,
     const Matrix3d& rotation,
     const Vector3d& position) {
-  const Vector3d dir1 = correspondence.feature1.homogeneous();
-  const Vector3d dir2 =
-      rotation.transpose() * correspondence.feature2.homogeneous();
+  const Vector3d dir2 = rotation.transpose() * bearing2;
 
-  const double dir1_sq = dir1.squaredNorm();
+  const double dir1_sq = bearing1.squaredNorm();
   const double dir2_sq = dir2.squaredNorm();
-  const double dir1_dir2 = dir1.dot(dir2);
-  const double dir1_pos = dir1.dot(position);
+  const double dir1_dir2 = bearing1.dot(dir2);
+  const double dir1_pos = bearing1.dot(position);
   const double dir2_pos = dir2.dot(position);
 
   return (dir2_sq * dir1_pos - dir1_dir2 * dir2_pos > 0 &&
           dir1_dir2 * dir1_pos - dir1_sq * dir2_pos > 0);
+}
+
+bool IsTriangulatedPointInFrontOfCameras(
+    const BearingCorrespondence& correspondence,
+    const Matrix3d& rotation,
+    const Vector3d& position) {
+  return IsTriangulatedPointInFrontOfCameras(
+      correspondence.bearing1, correspondence.bearing2, rotation, position);
+}
+
+bool IsTriangulatedPointInFrontOfCameras(
+    const FeatureCorrespondence& correspondence,
+    const Matrix3d& rotation,
+    const Vector3d& position) {
+  return IsTriangulatedPointInFrontOfCameras(
+      correspondence.feature1.homogeneous(),
+      correspondence.feature2.homogeneous(),
+      rotation,
+      position);
 }
 
 // Returns true if the triangulation angle between any two observations is

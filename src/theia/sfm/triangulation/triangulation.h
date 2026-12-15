@@ -43,6 +43,7 @@
 
 namespace theia {
 
+struct BearingCorrespondence;
 struct FeatureCorrespondence;
 
 // Triangulates 2 posed views using the "Triangulation Made Easy" by Lindstrom
@@ -94,6 +95,17 @@ bool TriangulateNView(const std::vector<Matrix3x4d>& poses,
 // determine if the depth of the point is positive for both camera.
 bool IsTriangulatedPointInFrontOfCameras(
     const FeatureCorrespondence& correspondence,
+    const Eigen::Matrix3d& rotation,
+    const Eigen::Vector3d& position);
+
+bool IsTriangulatedPointInFrontOfCameras(
+    const BearingCorrespondence& correspondence,
+    const Eigen::Matrix3d& rotation,
+    const Eigen::Vector3d& position);
+
+bool IsTriangulatedPointInFrontOfCameras(
+    const Eigen::Vector3d& bearing1,
+    const Eigen::Vector3d& bearing2,
     const Eigen::Matrix3d& rotation,
     const Eigen::Vector3d& position);
 

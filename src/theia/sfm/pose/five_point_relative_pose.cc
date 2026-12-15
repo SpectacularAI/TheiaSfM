@@ -205,70 +205,121 @@ Matrix<double, 10, 20> BuildConstraintMatrix(
   return constraint_matrix;
 }
 
+bool FillEpipolarConstraintRow(const Vector3d& bearing1,
+                               const Vector3d& bearing2,
+                               Matrix<double, 1, 9>* row) {
+  const double norm1 = bearing1.norm();
+  const double norm2 = bearing2.norm();
+  if (!(norm1 > 0.0) || !(norm2 > 0.0) ||
+      !bearing1.allFinite() || !bearing2.allFinite()) {
+    return false;
+  }
+  const Vector3d q1 = bearing1 / norm1;
+  const Vector3d q2 = bearing2 / norm2;
+  // Fill matrix with the epipolar constraint from q2^t * E * q1 = 0.
+  *row <<
+      q2.x() * q1.x(),
+      q2.y() * q1.x(),
+      q2.z() * q1.x(),
+      q2.x() * q1.y(),
+      q2.y() * q1.y(),
+      q2.z() * q1.y(),
+      q2.x() * q1.z(),
+      q2.y() * q1.z(),
+      q2.z() * q1.z();
+  return true;
+}
+
 }  // namespace
 
 // Implementation of Nister from "An Efficient Solution to the Five-Point
 // Relative Pose Problem"
-bool FivePointRelativePose(const std::vector<Vector2d>& image1_points,
-                           const std::vector<Vector2d>& image2_points,
+bool FivePointRelativePose(const std::vector<Vector3d>& image1_bearings,
+                           const std::vector<Vector3d>& image2_bearings,
                            std::vector<Matrix3d>* essential_matrices) {
-  assert(image1_points.size() == image2_points.size());
-  assert(image1_points.size() >= 5);
+  assert(image1_bearings.size() == image2_bearings.size());
+  assert(image1_bearings.size() >= 5);
 
-  // Step 1. Create the nx9 matrix containing epipolar constraints.
-  //   Essential matrix is a linear combination of the 4 vectors spanning the
-  //   null space of this matrix.
-  MatrixXd epipolar_constraint(image1_points.size(), 9);
-  for (int i = 0; i < image1_points.size(); i++) {
-    // Fill matrix with the epipolar constraint from q'_t*E*q = 0. Where q is
-    // from the first image, and q' is from the second.
-    epipolar_constraint.row(i) <<
-        image2_points[i].x() * image1_points[i].x(),
-        image2_points[i].y() * image1_points[i].x(),
-        image1_points[i].x(),
-        image2_points[i].x() * image1_points[i].y(),
-        image2_points[i].y() * image1_points[i].y(),
-        image1_points[i].y(),
-        image2_points[i].x(),
-        image2_points[i].y(),
-        1.0;
-  }
-
+  // Step 1. Create the nx9 matrix containing epipolar constraints from unit
+  // bearing rays and extract an orthonormal 4D null space basis.
   Matrix<double, 9, 4> null_space;
-
-  // Extract the null space from a minimal sampling (using LU) or non-minimal
-  // sampling (using SVD).
-  if (image1_points.size() == 5) {
-    const Eigen::FullPivLU<MatrixXd> lu(epipolar_constraint);
-    if (lu.dimensionOfKernel() != 4) {
+  if (image1_bearings.size() == 5) {
+    Matrix<double, 5, 9> epipolar_constraint;
+    for (int i = 0; i < 5; i++) {
+      Matrix<double, 1, 9> row;
+      if (!FillEpipolarConstraintRow(
+              image1_bearings[i], image2_bearings[i], &row)) {
+        return false;
+      }
+      epipolar_constraint.row(i) = row;
+    }
+    const Eigen::ColPivHouseholderQR<Matrix<double, 9, 5> > qr(
+        epipolar_constraint.transpose());
+    if (qr.rank() != 5) {
       return false;
     }
-    null_space = lu.kernel();
+    const Matrix<double, 9, 9> q = qr.householderQ();
+    null_space = q.rightCols<4>();
   } else {
+    MatrixXd epipolar_constraint(image1_bearings.size(), 9);
+    for (size_t i = 0; i < image1_bearings.size(); i++) {
+      Matrix<double, 1, 9> row;
+      if (!FillEpipolarConstraintRow(
+              image1_bearings[i], image2_bearings[i], &row)) {
+        return false;
+      }
+      epipolar_constraint.row(i) = row;
+    }
     const Eigen::JacobiSVD<MatrixXd> svd(
-        epipolar_constraint.transpose() * epipolar_constraint,
-        Eigen::ComputeFullV);
+        epipolar_constraint, Eigen::ComputeFullV);
     null_space = svd.matrixV().rightCols<4>();
   }
 
-  const Matrix<double, 1, 4> null_space_matrix[3][3] = {
-    { null_space.row(0), null_space.row(3), null_space.row(6) },
-    { null_space.row(1), null_space.row(4), null_space.row(7) },
-    { null_space.row(2), null_space.row(5), null_space.row(8) }
-  };
+  // Rotate the 4D null space by a fixed orthonormal matrix with distinct
+  // component magnitudes so symmetric motions (e.g., pure axis-aligned
+  // translation) do not place the true essential matrix orthogonal to E4.
+  const double inv_norm = 1.0 / std::sqrt(141.0);
+  const double a = 4.0 * inv_norm;
+  const double b = 5.0 * inv_norm;
+  const double c = 6.0 * inv_norm;
+  const double d = 8.0 * inv_norm;
+  Matrix4d basis_rotation;
+  basis_rotation <<
+      a, -b, -c, -d,
+      b,  a, -d,  c,
+      c,  d,  a, -b,
+      d, -c,  b,  a;
+  null_space = null_space * basis_rotation;
 
-  // Step 2. Expansion of the epipolar constraints on the determinant and trace.
-  const Matrix<double, 10, 20> constraint_matrix =
-      BuildConstraintMatrix(null_space_matrix);
-
-  // Step 3. Eliminate part of the matrix to isolate polynomials in z.
-  const Eigen::FullPivLU<Matrix10d> c_lu(constraint_matrix.block<10, 10>(0, 0));
-  if (!c_lu.isInvertible()) {
-    return false;
+  // Step 2 & 3. Build the Demazure polynomial constraints and eliminate to
+  // isolate polynomials in z. If the chosen E4 basis vector still makes the
+  // leading 10x10 block singular, cyclically permute the 4 basis columns.
+  Matrix10d eliminated_matrix;
+  bool eliminated = false;
+  for (int shift = 0; shift < 4; shift++) {
+    const Matrix<double, 1, 4> null_space_matrix[3][3] = {
+      { null_space.row(0), null_space.row(3), null_space.row(6) },
+      { null_space.row(1), null_space.row(4), null_space.row(7) },
+      { null_space.row(2), null_space.row(5), null_space.row(8) }
+    };
+    const Matrix<double, 10, 20> constraint_matrix =
+        BuildConstraintMatrix(null_space_matrix);
+    const Eigen::FullPivLU<Matrix10d> c_lu(
+        constraint_matrix.block<10, 10>(0, 0));
+    if (c_lu.isInvertible()) {
+      eliminated_matrix = c_lu.solve(constraint_matrix.block<10, 10>(0, 10));
+      if (eliminated_matrix.allFinite()) {
+        eliminated = true;
+        break;
+      }
+    }
+    const Matrix<double, 9, 1> first_col = null_space.col(0);
+    null_space.col(0) = null_space.col(1);
+    null_space.col(1) = null_space.col(2);
+    null_space.col(2) = null_space.col(3);
+    null_space.col(3) = first_col;
   }
-  const Matrix10d eliminated_matrix =
-      c_lu.solve(constraint_matrix.block<10, 10>(0, 10));
-  if (!eliminated_matrix.allFinite()) {
+  if (!eliminated) {
     return false;
   }
 
@@ -299,13 +350,35 @@ bool FivePointRelativePose(const std::vector<Vector2d>& image1_points,
     Matrix3d ematrix;
     Map<Matrix<double, 9, 1> >(ematrix.data()) =
         null_space * eigenvectors.col(i).tail<4>().real();
-    if (!ematrix.allFinite() || ematrix.isZero()) {
+    const double ematrix_norm = ematrix.norm();
+    if (!ematrix.allFinite() || !(ematrix_norm > 0.0)) {
       continue;
     }
+    ematrix /= ematrix_norm;
     essential_matrices->emplace_back(ematrix);
   }
 
   return essential_matrices->size() > 0;
+}
+
+bool FivePointRelativePose(const std::vector<Vector2d>& image1_points,
+                           const std::vector<Vector2d>& image2_points,
+                           std::vector<Matrix3d>* essential_matrices) {
+  assert(image1_points.size() == image2_points.size());
+  assert(image1_points.size() >= 5);
+
+  std::vector<Vector3d> image1_bearings;
+  std::vector<Vector3d> image2_bearings;
+  image1_bearings.reserve(image1_points.size());
+  image2_bearings.reserve(image2_points.size());
+  for (size_t i = 0; i < image1_points.size(); i++) {
+    image1_bearings.emplace_back(
+        image1_points[i].x(), image1_points[i].y(), 1.0);
+    image2_bearings.emplace_back(
+        image2_points[i].x(), image2_points[i].y(), 1.0);
+  }
+  return FivePointRelativePose(
+      image1_bearings, image2_bearings, essential_matrices);
 }
 
 }  // namespace theia
